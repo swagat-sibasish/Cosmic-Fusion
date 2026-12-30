@@ -124,6 +124,81 @@ try {
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.universe.group.visible), false, 'Universe Map must hide the Solar System group');
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.galaxy.group.visible), false, 'Universe Map must hide the Milky Way group');
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.scene.children.filter(group => group.name === 'UNIVERSE X Universe Map').length), 1, 'Repeated view changes must keep one map group');
+
+  await page.setViewportSize({ width: 1100, height: 850 });
+  await page.waitForTimeout(100);
+  const projectVisibleMapStar = async excludedId => page.evaluate(excluded => {
+    const app = window.__COSMIC__.app;
+    const canvas = app.renderer.domElement;
+    const rect = canvas.getBoundingClientRect();
+    app.camera.updateMatrixWorld(true);
+    for (const system of app.universeMap.systems.slice(1)) {
+      if (system.id === excluded) continue;
+      const point = new app.camera.position.constructor(...system.coordinates).project(app.camera);
+      const x = rect.left + (point.x + 1) * 0.5 * rect.width;
+      const y = rect.top + (-point.y + 1) * 0.5 * rect.height;
+      if (point.z > -1 && point.z < 1 && x > rect.left + rect.width * 0.24 && x < rect.left + rect.width * 0.69 && y > rect.top + rect.height * 0.28 && y < rect.top + rect.height * 0.72) return { id: system.id, x, y, name: system.name };
+    }
+    return null;
+  }, excludedId);
+  const firstMouseStar = await projectVisibleMapStar(null);
+  assert.ok(firstMouseStar, 'A generated star should be visible in the unobstructed map area at the resized viewport');
+  await page.mouse.move(firstMouseStar.x, firstMouseStar.y);
+  await page.waitForTimeout(100);
+  const hoverProbe = await page.evaluate(({ x, y, target }) => {
+    const app = window.__COSMIC__.app;
+    const rect = app.renderer.domElement.getBoundingClientRect();
+    app.pointer.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    app.raycaster.setFromCamera(app.pointer, app.camera);
+    app.configureMapPointTolerance(rect.height);
+    const hits = app.raycaster.intersectObject(app.universeMap.points, false).slice(0, 3).map(hit => ({ id: app.universeMap.systems[hit.index]?.id, distanceToRay: hit.distanceToRay }));
+    return { hovered: app.universeMap.systems[app.universeMap.hoveredIndex]?.id, target, hit: hits, element: document.elementFromPoint(x, y)?.tagName, elementClass: document.elementFromPoint(x, y)?.className, threshold: app.raycaster.params.Points.threshold };
+  }, { ...firstMouseStar, target: firstMouseStar.id });
+  assert.equal(hoverProbe.hovered, firstMouseStar.id, `Hover should resolve the projected star under the pointer: ${JSON.stringify(hoverProbe)}`);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universeMap.geometry.getAttribute('hovered').getX(window.__COSMIC__.app.universeMap.hoveredIndex)), 1, 'Hover must visibly highlight the raycast star point');
+  await page.mouse.click(firstMouseStar.x, firstMouseStar.y);
+  await page.waitForFunction(id => window.__COSMIC__.app.selectedStarSystem?.id === id && !window.__COSMIC__.app.cameraRig.transition, firstMouseStar.id);
+  assert.equal(await page.locator('#map-star-name').textContent(), firstMouseStar.name, 'Mouse selection must display the clicked star name');
+  assert.match(await page.locator('#map-star-id').textContent(), new RegExp(firstMouseStar.id));
+  assert.match(await page.locator('#map-star-provenance').textContent(), /SIMULATED.*NOT A VERIFIED/);
+  assert.ok(await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    return Math.hypot(...app.cameraRig.controls.target.toArray().map((value, index) => value - app.selectedStarSystem.coordinates[index])) < 0.01;
+  }), 'Mouse selection must focus on the clicked star');
+  await page.locator('[data-action="map-return-camera"]:visible').click();
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+
+  await page.mouse.move(600, 420);
+  await page.mouse.wheel(0, -180);
+  await page.waitForTimeout(120);
+  const secondMouseStar = await projectVisibleMapStar(firstMouseStar.id);
+  assert.ok(secondMouseStar, 'A different generated star should be visible after zooming');
+  await page.mouse.click(secondMouseStar.x, secondMouseStar.y);
+  await page.waitForFunction(id => window.__COSMIC__.app.selectedStarSystem?.id === id && !window.__COSMIC__.app.cameraRig.transition, secondMouseStar.id);
+  assert.notEqual(secondMouseStar.id, firstMouseStar.id, 'Different mouse clicks must resolve different generated records');
+  assert.match(await page.locator('#map-star-id').textContent(), new RegExp(secondMouseStar.id));
+  await page.locator('[data-action="map-return-camera"]:visible').click();
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+
+  const emptyMapPoint = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    const rect = app.renderer.domElement.getBoundingClientRect();
+    for (let row = 0; row < 6; row++) for (let column = 0; column < 8; column++) {
+      const x = rect.left + rect.width * (0.25 + column * 0.055);
+      const y = rect.top + rect.height * (0.25 + row * 0.085);
+      app.pointer.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+      app.raycaster.setFromCamera(app.pointer, app.camera);
+      app.configureMapPointTolerance(rect.height);
+      if (!app.universeMap.hover(app.raycaster)) return { x, y };
+    }
+    return null;
+  });
+  assert.ok(emptyMapPoint, 'The map should contain an empty-space cursor location');
+  await page.mouse.click(emptyMapPoint.x, emptyMapPoint.y);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.selectedStarSystem?.id), secondMouseStar.id, 'Empty-space clicks must not select another star');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.waitForTimeout(100);
+
   const canvasBounds = await page.locator('canvas').boundingBox();
   const mapInputBefore = await page.evaluate(() => {
     const rig = window.__COSMIC__.app.cameraRig;
@@ -167,6 +242,75 @@ try {
   });
   assert.ok(Math.hypot(...mapCameraBeforeFocus.position.map((value, index) => value - mapCameraRestored.position[index])) < 0.1, 'Return to previous map view must restore the camera position');
   assert.ok(Math.hypot(...mapCameraBeforeFocus.target.map((value, index) => value - mapCameraRestored.target[index])) < 0.1, 'Return to previous map view must restore the camera target');
+
+  const generatedEntry = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    app.selectStarSystem(app.universeMap.systems[1]);
+    return { starId: app.selectedStarSystem.id };
+  });
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+  generatedEntry.camera = await page.evaluate(() => {
+    const camera = window.__COSMIC__.app.cameraRig.captureState();
+    return { position: camera.position.toArray(), target: camera.target.toArray() };
+  });
+  await page.locator('[data-action="explore-star-system"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'generated-system' && window.__COSMIC__.app.generatedSystemPreview);
+  const generatedSystem = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    return { starId: app.generatedSystemPreview.data.id, planetCount: app.generatedSystemPreview.data.planetCount, groupCount: app.scene.children.filter(child => child.name === `Illustrative planetary system ${app.selectedStarSystem.id}`).length, solarVisible: app.universe.group.visible };
+  });
+  assert.equal(generatedSystem.starId, generatedEntry.starId);
+  assert.ok(generatedSystem.planetCount >= 3);
+  assert.equal(generatedSystem.groupCount, 1, 'Entering a generated system must add one preview group');
+  assert.equal(generatedSystem.solarVisible, false, 'Generated preview must remain separate from the original Solar System');
+  assert.match(await page.locator('#body-title').textContent(), /Simulated System/);
+  assert.match(await page.locator('.system-provenance').textContent(), /Fictional simulation data/);
+  await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    const planet = app.generatedSystemPreview.data.planets[0];
+    app.selectPreviewPlanet(planet);
+  });
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition && window.__COSMIC__.app.selectedPreviewPlanet);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.selectedPreviewPlanet.id), generatedSystem.starId + '-planet-01');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.maxDistance), 180, 'Planet focus must use planetary-system camera limits');
+  await page.locator('[data-action="return-universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && !window.__COSMIC__.app.generatedSystemPreview && !window.__COSMIC__.app.cameraRig.transition);
+  const mapAfterGeneratedReturn = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    const camera = app.cameraRig.captureState();
+    return { camera: { position: camera.position.toArray(), target: camera.target.toArray() }, selectedId: app.selectedStarSystem.id, attachedPreview: app.scene.children.some(child => child.name.startsWith('Illustrative planetary system ')) };
+  });
+  assert.equal(mapAfterGeneratedReturn.selectedId, generatedEntry.starId, 'Returning must retain the selected map star');
+  assert.equal(mapAfterGeneratedReturn.attachedPreview, false, 'Returning must remove the preview group');
+  const restoredDistance = Math.hypot(...generatedEntry.camera.position.map((value, index) => value - mapAfterGeneratedReturn.camera.position[index]));
+  assert.ok(restoredDistance < 0.1, `Returning must restore the selected-star camera position (delta ${restoredDistance})`);
+  assert.ok(Math.hypot(...generatedEntry.camera.target.map((value, index) => value - mapAfterGeneratedReturn.camera.target[index])) < 0.1, 'Returning must restore the selected-star camera target');
+
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await page.locator('[data-action="explore-star-system"]:visible').click();
+    await page.waitForFunction(() => document.body.dataset.view === 'generated-system' && window.__COSMIC__.app.generatedSystemPreview);
+    const repeat = await page.evaluate(() => {
+      const app = window.__COSMIC__.app;
+      window.__previousPreview = app.generatedSystemPreview;
+      return app.generatedSystemPreview.data.planets;
+    });
+    assert.deepEqual(repeat, await page.evaluate(() => window.__COSMIC__.app.generatedSystemPreview.data.planets), 'Repeated entry for one star must recreate the same planets');
+    await page.locator('[data-action="return-universe-map"]:visible').click();
+    await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && !window.__COSMIC__.app.generatedSystemPreview);
+    assert.equal(await page.evaluate(() => window.__previousPreview.disposed), true, 'Leaving a generated system must dispose its previous preview');
+    assert.equal(await page.evaluate(() => window.__COSMIC__.app.scene.children.filter(child => child.name.startsWith('Illustrative planetary system ')).length), 0, 'Repeated view changes must not leave preview groups attached');
+  }
+
+  await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    app.selectStarSystem(app.universeMap.systems[0]);
+  });
+  await page.locator('[data-action="explore-star-system"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'solar' && window.__COSMIC__.app.universe.group.visible);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.generatedSystemPreview), null, 'Sol must use the original Solar System, without a generated preview');
+  await page.locator('[data-action="universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && window.__COSMIC__.app.universeMap.group.visible);
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
 
   const mapStateBeforeGalaxy = await page.evaluate(() => {
     const camera = window.__COSMIC__.app.cameraRig;

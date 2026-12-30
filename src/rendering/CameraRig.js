@@ -91,6 +91,27 @@ export class CameraRig {
     offset.normalize().multiplyScalar(THREE.MathUtils.clamp(distance, this.controls.minDistance, this.controls.maxDistance));
     this.moveTo(target, offset, immediate);
   }
+  starSystem(immediate = false) {
+    this.orbitalMode();
+    this.clearControlMotion();
+    this.body = null;
+    Object.assign(this.controls, { minDistance: 4, maxDistance: 180, enablePan: true, enableZoom: true, rotateSpeed: 0.6, zoomSpeed: 0.8 });
+    this.moveTo(new THREE.Vector3(), new THREE.Vector3(0, 23, 42), immediate);
+  }
+  focusPreviewPoint(point, { distance = 12, immediate = false } = {}) {
+    const target = point?.isVector3 ? point.clone() : new THREE.Vector3(...point);
+    this.skyMode = false;
+    this.skyTouches.clear();
+    this.body = null;
+    this.camera.fov = 42;
+    this.camera.updateProjectionMatrix();
+    Object.assign(this.controls, { minDistance: 1.5, maxDistance: 180, enablePan: true, enableZoom: true, rotateSpeed: 0.6, zoomSpeed: 0.8 });
+    this.clearControlMotion();
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    if (offset.lengthSq() < 1e-8) offset.set(0, 0.55, 1);
+    offset.normalize().multiplyScalar(THREE.MathUtils.clamp(distance, this.controls.minDistance, this.controls.maxDistance));
+    this.moveTo(target, offset, immediate);
+  }
   captureState() {
     return {
       position: this.camera.position.clone(),

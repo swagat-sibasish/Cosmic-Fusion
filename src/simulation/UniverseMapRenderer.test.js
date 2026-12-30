@@ -88,6 +88,47 @@ test('ray picking returns the exact Stage 1 system record and updates selection'
   map.dispose();
 });
 
+test('point picking prefers the closest screen-space star over a foreground tolerance neighbor', () => {
+  const scene = new THREE.Scene();
+  const target = { ...records[0], id: 'target', coordinates: [0, 0, 0] };
+  const foreground = { ...records[1], id: 'foreground', coordinates: [0.5, 0, 4] };
+  const map = new UniverseMap(scene, [target, foreground]);
+  map.setVisible(true);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(0, 0, 12);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  scene.updateMatrixWorld(true);
+  const raycaster = new THREE.Raycaster();
+  raycaster.params.Points.threshold = 1;
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  assert.equal(map.pick(raycaster), target, 'The point centered under the pointer must win over a closer but offset point');
+  assert.equal(map.hoveredIndex, -1);
+  map.dispose();
+});
+
+test('hover resolves the exact point metadata and clears its highlight on empty space', () => {
+  const scene = new THREE.Scene();
+  const map = new UniverseMap(scene, records);
+  map.setVisible(true);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(4, 0, 12);
+  camera.lookAt(4, 0, 0);
+  camera.updateMatrixWorld();
+  scene.updateMatrixWorld(true);
+  const raycaster = new THREE.Raycaster();
+  raycaster.params.Points.threshold = 0.1;
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  assert.strictEqual(map.hover(raycaster), records[1]);
+  assert.equal(map.hoveredIndex, 1);
+  assert.equal(map.geometry.getAttribute('hovered').getX(1), 1);
+  raycaster.setFromCamera(new THREE.Vector2(0.85, 0.85), camera);
+  assert.equal(map.hover(raycaster), null);
+  assert.equal(map.hoveredIndex, -1);
+  assert.equal(map.geometry.getAttribute('hovered').getX(1), 0);
+  map.dispose();
+});
+
 test('dispose releases owned resources and removes only the map group', () => {
   const scene = new THREE.Scene();
   const otherGroup = new THREE.Group();

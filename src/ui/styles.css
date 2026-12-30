@@ -163,9 +163,24 @@ body.clean-view .galaxy-perspectives, body.clean-view .sky-credit { display: non
 }
 .map-star-selection[hidden] { display: none; }
 .map-star-selection strong { font: 500 15px Manrope, sans-serif; color: #e5e8ec; }
+.map-star-id { color: #95a2b2; font: 10px ui-monospace, Consolas, monospace; letter-spacing: .02em; }
 .map-star-selection .eyebrow { font-size: 7px; line-height: 1.5; color: #d5b77e; }
 .map-star-selection button { padding: 8px 10px; border: 1px solid #dcb87845; border-radius: 4px; color: #e0c48e; font-size: 10px; }
 .map-star-selection button[hidden] { display: none; }
+.map-star-selection button[data-action="explore-star-system"] { background: #d8b979; color: #111820; font-weight: 700; }
+.system-planet-detail { margin: 18px 0 8px; padding-top: 15px; border-top: 1px solid var(--line); }
+.system-planet-detail h2 { margin: 8px 0 3px; color: #e8edf4; font: 500 18px Manrope, sans-serif; }
+.system-planet-detail > p { color: #aeb8c5; font-size: 11px; line-height: 1.6; }
+.system-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+.system-metrics div { display: flex; flex-direction: column; gap: 5px; padding: 9px 7px; border: 1px solid var(--line); border-radius: 4px; background: #101824; }
+.system-metrics strong { color: #e7c98e; font: 500 13px Manrope, sans-serif; }
+.system-metrics span { color: #8592a1; font-size: 7px; letter-spacing: .08em; }
+.system-moon-count { margin: 8px 0 13px; }
+.system-provenance { display: flex; gap: 10px; margin: 16px 0; padding: 12px; border: 1px solid #d8b97935; border-radius: 5px; background: #d8b9790b; color: #d8b979; }
+.system-provenance svg { flex: 0 0 16px; width: 16px; margin-top: 3px; }
+.system-provenance p { margin: 0; color: #aeb8c5; font-size: 10px; line-height: 1.6; }
+.system-provenance strong { color: #e7c98e; }
+body[data-view="generated-system"] .galaxy-perspectives { display: none; }
 body[data-view=universe-map] .view-indicator { top: auto; bottom: 111px; }
 @media(max-width:760px) {
   .map-star-selection { top: 142px; left: 16px; max-width: calc(100% - 32px); padding: 11px 13px; }

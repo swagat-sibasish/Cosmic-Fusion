@@ -38,6 +38,7 @@ function makeStarAttributes(systems) {
   const colors = new Float32Array(systems.length * 3);
   const sizes = new Float32Array(systems.length);
   const selected = new Float32Array(systems.length);
+  const hovered = new Float32Array(systems.length);
 
   systems.forEach((system, index) => {
     positions.set(system.coordinates, index * 3);
@@ -45,7 +46,22 @@ function makeStarAttributes(systems) {
     // Sol is a little brighter; generated points stay compact at map scale.
     sizes[index] = system.isSol ? 1.65 : 0.8 + (index % 4) * 0.12;
   });
-  return { positions, colors, sizes, selected };
+  return { positions, colors, sizes, selected, hovered };
+}
+
+function nearestScreenPointHit(raycaster, points) {
+  const hits = raycaster.intersectObject(points, false);
+  let nearest = null;
+  let nearestAngularOffset = Infinity;
+  for (const hit of hits) {
+    if (!Number.isInteger(hit.index) || !Number.isFinite(hit.distanceToRay)) continue;
+    const angularOffset = hit.distanceToRay / Math.max(hit.distance, Number.EPSILON);
+    if (angularOffset < nearestAngularOffset || (angularOffset === nearestAngularOffset && hit.distance < nearest.distance)) {
+      nearest = hit;
+      nearestAngularOffset = angularOffset;
+    }
+  }
+  return nearest;
 }
 
 function createStarMaterial() {
@@ -59,31 +75,37 @@ function createStarMaterial() {
       attribute vec3 color;
       attribute float size;
       attribute float selected;
+      attribute float hovered;
       uniform float pixelRatio;
       uniform float pointScale;
       uniform float maxPointSize;
       varying vec3 vColor;
       varying float vSelected;
+      varying float vHovered;
       void main() {
         vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
         float distance = max(1.0, -viewPosition.z);
         float perspectiveScale = clamp(420.0 / distance, 0.72, 2.2);
         float selectedBoost = 1.0 + selected * 0.9;
-        gl_PointSize = clamp(size * pointScale * pixelRatio * perspectiveScale * selectedBoost, 0.8, maxPointSize * pixelRatio);
+        float hoverBoost = 1.0 + hovered * 0.55;
+        gl_PointSize = clamp(size * pointScale * pixelRatio * perspectiveScale * selectedBoost * hoverBoost, 0.8, maxPointSize * pixelRatio);
         vColor = color;
         vSelected = selected;
+        vHovered = hovered;
         gl_Position = projectionMatrix * viewPosition;
       }
     `,
     fragmentShader: /* glsl */`
       varying vec3 vColor;
       varying float vSelected;
+      varying float vHovered;
       void main() {
         float radius = length(gl_PointCoord - 0.5) * 2.0;
         if (radius > 1.0) discard;
         float core = exp(-radius * radius * 9.0);
         float halo = exp(-radius * radius * 2.5) * 0.12;
-        vec3 color = mix(vColor, vec3(1.0, 0.91, 0.64), vSelected * 0.75);
+        vec3 highlighted = mix(vec3(0.55, 0.83, 1.0), vec3(1.0, 0.91, 0.64), vSelected);
+        vec3 color = mix(vColor, highlighted, max(vHovered * 0.88, vSelected * 0.75));
         float alpha = (core + halo) * (1.0 - smoothstep(0.78, 1.0, radius));
         gl_FragColor = vec4(color * (1.0 + vSelected * 0.6), alpha);
         #include <tonemapping_fragment>
@@ -110,6 +132,7 @@ export class UniverseMap {
     this.systems = systems.slice();
     this.indexById = new Map(this.systems.map((system, index) => [system.id, index]));
     this.selectedIndex = -1;
+    this.hoveredIndex = -1;
     this.disposed = false;
 
     const attributes = makeStarAttributes(this.systems);
@@ -118,6 +141,7 @@ export class UniverseMap {
     this.geometry.setAttribute('color', new THREE.BufferAttribute(attributes.colors, 3));
     this.geometry.setAttribute('size', new THREE.BufferAttribute(attributes.sizes, 1));
     this.geometry.setAttribute('selected', new THREE.BufferAttribute(attributes.selected, 1));
+    this.geometry.setAttribute('hovered', new THREE.BufferAttribute(attributes.hovered, 1));
     this.geometry.computeBoundingSphere();
 
     this.material = createStarMaterial();
@@ -164,12 +188,31 @@ export class UniverseMap {
   /** Pick the closest point along a caller-configured THREE.Raycaster ray. */
   pick(raycaster) {
     if (this.disposed || !this.group.visible || typeof raycaster?.intersectObject !== 'function') return null;
-    const hit = raycaster.intersectObject(this.points, false)[0];
+    const hit = nearestScreenPointHit(raycaster, this.points);
     if (!hit || !Number.isInteger(hit.index)) return null;
     const system = this.systems[hit.index];
     if (!system) return null;
     this._setSelectedIndex(hit.index);
     return system;
+  }
+
+  /** Highlight the nearest point along a caller-configured ray without selecting it. */
+  hover(raycaster) {
+    if (this.disposed || !this.group.visible || typeof raycaster?.intersectObject !== 'function') {
+      this._setHoveredIndex(-1);
+      return null;
+    }
+    const hit = nearestScreenPointHit(raycaster, this.points);
+    const index = hit && Number.isInteger(hit.index) && this.systems[hit.index] ? hit.index : -1;
+    this._setHoveredIndex(index);
+    return index < 0 ? null : this.systems[index];
+  }
+
+  clearHover() {
+    if (this.disposed) return false;
+    const hadHover = this.hoveredIndex >= 0;
+    this._setHoveredIndex(-1);
+    return hadHover;
   }
 
   clearSelection() {
@@ -186,6 +229,15 @@ export class UniverseMap {
     attribute.needsUpdate = true;
   }
 
+  _setHoveredIndex(index) {
+    if (index === this.hoveredIndex) return;
+    const attribute = this.geometry.getAttribute('hovered');
+    if (this.hoveredIndex >= 0) attribute.setX(this.hoveredIndex, 0);
+    this.hoveredIndex = index;
+    if (index >= 0) attribute.setX(index, 1);
+    attribute.needsUpdate = true;
+  }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
@@ -196,5 +248,6 @@ export class UniverseMap {
     this.systems.length = 0;
     this.indexById.clear();
     this.selectedIndex = -1;
+    this.hoveredIndex = -1;
   }
 }

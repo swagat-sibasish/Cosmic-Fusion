@@ -5,11 +5,13 @@ import { Universe } from '../simulation/Universe.js';
 import { FlightController } from '../flight/FlightController.js';
 import { Galaxy } from '../simulation/Galaxy.js';
 import { UniverseMap } from '../simulation/UniverseMap.js';
+import { StarSystemPreview } from '../simulation/StarSystemPreview.js';
 import { BODY_DATA } from '../data/bodies.js';
 import { SimulationClock } from '../core/SimulationClock.js';
 import { mountShell, modalContent } from '../ui/Shell.js';
 import { objectPanel, asteroidPanel, overviewPanel, galaxyPanel, flightPanel } from '../ui/ObjectPanel.js';
 import { icon } from '../ui/icons.js';
+import { starSystemPanel } from '../ui/StarSystemPanel.js';
 import { TouchInterface } from '../ui/TouchInterface.js';
 import { NasaPanel } from '../ui/NasaPanel.js';
 import { PlanetObservations } from '../ui/PlanetObservations.js';
@@ -35,6 +37,9 @@ export class App {
     this.selectedStarSystem = null;
     this.universeMapCameraState = null;
     this.mapFocusReturnState = null;
+    this.generatedSystemPreview = null;
+    this.generatedSystemReturnState = null;
+    this.selectedPreviewPlanet = null;
     this.orbitLocked = false;
     this.cleanView = false;
     this.running = false;
@@ -98,6 +103,7 @@ export class App {
       }
       this.universe.update(this.clock.days, dt);
       if (this.view === 'galaxy') this.galaxy.update(dt);
+      if (this.view === 'generated-system') this.generatedSystemPreview?.update(dt);
       this.cameraRig.update(dt);
     } else {
       // Flight is deliberately a local navigation layer: freeze orbital drift while flying.
@@ -127,6 +133,24 @@ export class App {
     on(window, 'resize', this.resize);
     on(window, 'keydown', this.handleKeyDown);
     on(this.renderer.domElement, 'dblclick', () => { if (this.cleanView) this.setCleanView(false); });
+    on(this.renderer.domElement, 'pointermove', event => {
+      if (this.view !== 'universe-map' || this.mode !== 'explore' || this.cleanView) {
+        this.universeMap.clearHover();
+        this.renderer.domElement.style.cursor = '';
+        return;
+      }
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      this.configureMapPointTolerance(rect.height);
+      const hovered = this.universeMap.hover(this.raycaster);
+      this.renderer.domElement.style.cursor = hovered ? 'pointer' : '';
+    });
+    on(this.renderer.domElement, 'pointerleave', () => {
+      this.universeMap.clearHover();
+      this.renderer.domElement.style.cursor = '';
+    });
     on(this.renderer.domElement, 'pointerdown', event => { this.dragStart = { x: event.clientX, y: event.clientY }; });
     on(this.renderer.domElement, 'pointerup', event => {
       const isDrag = this.dragStart && Math.hypot(event.clientX - this.dragStart.x, event.clientY - this.dragStart.y) > 6;
@@ -170,7 +194,7 @@ export class App {
     const action = actionButton.dataset.action;
     if (action === 'explore') {
       if (this.mode === 'flight') this.exitFlight();
-      else if (this.view === 'galaxy' || this.view === 'universe-map') {
+      else if (this.view === 'galaxy' || this.view === 'universe-map' || this.view === 'generated-system') {
         this.showSolarSystem(true);
         if (this.selectedBody) this.selectBody(this.selectedBody.id, false);
         else this.overview();
@@ -180,6 +204,9 @@ export class App {
     else if (action === 'galaxy') this.showGalaxy();
     else if (action === 'universe-map') this.showUniverseMap();
     else if (action === 'map-return-camera') this.returnToMapCamera();
+    else if (action === 'explore-star-system') this.openSelectedStarSystem();
+    else if (action === 'return-universe-map') this.returnToUniverseMap();
+    else if (action === 'focus-system-star') this.cameraRig.focusPreviewPoint([0, 0, 0], { distance: 18 });
     else if (action === 'overview') this.overview();
     else if (action === 'close-body') {
       this.overview();
@@ -191,7 +218,7 @@ export class App {
     }
     else if (action === 'zoom-in') this.cameraRig.zoom(.72);
     else if (action === 'zoom-out') this.cameraRig.zoom(1.4);
-    else if (action === 'recenter') this.view === 'galaxy' ? this.setGalaxyPerspective(this.galaxyPerspective) : this.view === 'universe-map' ? (this.selectedStarSystem ? this.cameraRig.focusPoint(this.selectedStarSystem.coordinates) : this.cameraRig.universeMap()) : this.mode === 'flight' ? this.flight.reset(this.selectedBody) : (this.selectedBody ? this.cameraRig.focus(this.selectedBody) : this.cameraRig.overview());
+    else if (action === 'recenter') this.view === 'galaxy' ? this.setGalaxyPerspective(this.galaxyPerspective) : this.view === 'universe-map' ? (this.selectedStarSystem ? this.cameraRig.focusPoint(this.selectedStarSystem.coordinates) : this.cameraRig.universeMap()) : this.view === 'generated-system' ? (this.selectedPreviewPlanet ? this.focusPreviewPlanet(this.selectedPreviewPlanet) : this.cameraRig.starSystem()) : this.mode === 'flight' ? this.flight.reset(this.selectedBody) : (this.selectedBody ? this.cameraRig.focus(this.selectedBody) : this.cameraRig.overview());
     else if (action === 'orbits') { this.settings.orbits = !this.settings.orbits; this.universe.setOrbits(this.settings.orbits); actionButton.classList.toggle('active', this.settings.orbits); this.persistSettings(); }
     else if (action === 'lock-orbit') this.toggleOrbitLock();
     else if (action === 'labels') { this.settings.labels = !this.settings.labels; this.updateLabels(); this.persistSettings(); actionButton.classList.toggle('active', this.settings.labels); }
@@ -264,11 +291,19 @@ export class App {
   handleSceneClick = (event) => {
     if (this.cleanView || this.mode !== 'explore' || this.dragStart === null) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     if (this.view === 'universe-map') {
+      this.configureMapPointTolerance(rect.height);
       const system = this.universeMap.pick(this.raycaster);
       if (system) this.selectStarSystem(system);
+      this.dragStart = null;
+      return;
+    }
+    if (this.view === 'generated-system') {
+      const selection = this.generatedSystemPreview?.pick(this.raycaster);
+      if (selection?.planet) this.selectPreviewPlanet(selection.planet);
       this.dragStart = null;
       return;
     }
@@ -277,6 +312,15 @@ export class App {
     if (hit) this.selectBody(hit.object.userData.bodyId);
     this.dragStart = null;
   };
+
+  configureMapPointTolerance(canvasHeight) {
+    // Raycaster Points.threshold is expressed in world units, while users aim
+    // in CSS pixels. Convert an 8 CSS-pixel target at the current map focus
+    // distance so zoom and devicePixelRatio do not change click difficulty.
+    const distance = this.camera.position.distanceTo(this.cameraRig.controls.target);
+    const worldUnitsPerPixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / canvasHeight;
+    this.raycaster.params.Points.threshold = Math.max(0.05, worldUnitsPerPixel * 8);
+  }
 
   handleKeyDown = (event) => {
     if (this.root.querySelector('dialog[open]')) return;
@@ -330,6 +374,7 @@ export class App {
   }
 
   showSolarSystem(focus = false) {
+    if (this.view === 'generated-system') this.disposeGeneratedSystem();
     if (this.view === 'universe-map') {
       this.universeMapCameraState = this.cameraRig.captureState();
       this.universeMap.setVisible(false);
@@ -355,6 +400,7 @@ export class App {
 
   showGalaxy() {
     this.touchUI?.closeSheet();
+    if (this.view === 'generated-system') this.disposeGeneratedSystem();
     this.renderer.setClearColor(0x010204);
     if (this.mode === 'flight') this.exitFlight();
     if (this.view === 'universe-map') {
@@ -386,6 +432,7 @@ export class App {
   }
 
   showUniverseMap() {
+    if (this.view === 'generated-system') { this.returnToUniverseMap(); return; }
     if (this.mode === 'flight') this.exitFlight();
     if (this.view === 'universe-map') return;
     this.touchUI?.closeSheet();
@@ -435,6 +482,10 @@ export class App {
     const card = this.root.querySelector('#map-star-selection');
     card.hidden = false;
     this.root.querySelector('#map-star-name').textContent = system.name;
+    this.root.querySelector('#map-star-id').textContent = `ID · ${system.id}`;
+    const exploreButton = this.root.querySelector('[data-action="explore-star-system"]');
+    exploreButton.hidden = false;
+    exploreButton.textContent = system.isSol ? 'Open original Solar System' : 'Explore illustrative system';
     this.root.querySelector('#map-star-provenance').textContent = system.isSimulated
       ? 'SIMULATED · NOT A VERIFIED ASTRONOMICAL OBSERVATION'
       : 'SOL · EXISTING COSMIC FUSION SIMULATION';
@@ -449,6 +500,91 @@ export class App {
     this.mapFocusReturnState = null;
     this.cameraRig.restoreState(state);
     if (this.selectedStarSystem) this.showStarSystemSelection(this.selectedStarSystem);
+  }
+
+  openSelectedStarSystem() {
+    const star = this.selectedStarSystem;
+    if (!star || this.view !== 'universe-map') return;
+    if (star.isSol) {
+      this.showSolarSystem(true);
+      this.overview();
+      return;
+    }
+    if (!star.isSimulated || star.provenance !== 'procedural-illustration') return;
+    this.touchUI?.closeSheet();
+    this.touchUI?.resetGestures();
+    this.generatedSystemReturnState = this.cameraRig.captureState();
+    this.generatedSystemPreview?.dispose();
+    this.generatedSystemPreview = new StarSystemPreview(this.scene, star);
+    this.selectedPreviewPlanet = null;
+    this.universeMap.setVisible(false);
+    this.root.querySelector('#map-star-selection').hidden = true;
+    this.universe.group.visible = false;
+    this.galaxy.group.visible = false;
+    this.view = 'generated-system';
+    document.body.dataset.view = 'generated-system';
+    this.renderer.setClearColor(0x02050b);
+    this.cameraRig.starSystem();
+    this.root.querySelectorAll('.mode-switch button').forEach(button => {
+      const active = button.dataset.action === 'explore';
+      button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active));
+    });
+    this.root.querySelector('.scene-heading .eyebrow').textContent = 'UNIVERSE X · ILLUSTRATIVE SIMULATION';
+    this.root.querySelector('.scene-location').innerHTML = `${star.name}<span>FICTIONAL PLANETARY PREVIEW · NOT VERIFIED DATA</span>`;
+    this.root.querySelector('#view-label').textContent = 'PLANETARY SYSTEM';
+    this.root.querySelector('#view-detail').textContent = `${this.generatedSystemPreview.data.planetCount} SIMULATED PLANETS`;
+    this.root.querySelector('.orbit-hint span').innerHTML = '<b>Drag</b> to orbit <i>·</i> <b>Scroll</b> to zoom <i>·</i> <b>Right drag</b> to pan';
+    this.renderObjectPanel(starSystemPanel(this.generatedSystemPreview.data), true);
+    this.updateLabels();
+  }
+
+  selectPreviewPlanet(planet) {
+    if (this.view !== 'generated-system' || !planet) return;
+    const selected = this.generatedSystemPreview?.selectPlanetById(planet.id);
+    if (!selected) return;
+    this.selectedPreviewPlanet = selected;
+    this.renderObjectPanel(starSystemPanel(this.generatedSystemPreview.data, selected), true);
+    this.root.querySelector('#view-detail').textContent = selected.name.toUpperCase();
+    this.generatedSystemPreview.group.updateMatrixWorld(true);
+    const mesh = this.generatedSystemPreview.planetMeshes.get(selected.id);
+    const position = mesh.getWorldPosition(new THREE.Vector3());
+    this.cameraRig.focusPreviewPoint(position, { distance: Math.max(6, selected.radius * 5) });
+  }
+
+  focusPreviewPlanet(planet) { this.selectPreviewPlanet(planet); }
+
+  disposeGeneratedSystem() {
+    this.generatedSystemPreview?.dispose();
+    this.generatedSystemPreview = null;
+    this.generatedSystemReturnState = null;
+    this.selectedPreviewPlanet = null;
+  }
+
+  returnToUniverseMap() {
+    if (this.view !== 'generated-system') return;
+    const cameraState = this.generatedSystemReturnState;
+    this.disposeGeneratedSystem();
+    this.universe.group.visible = false;
+    this.galaxy.group.visible = false;
+    this.universeMap.setVisible(true);
+    this.view = 'universe-map';
+    document.body.dataset.view = 'universe-map';
+    this.renderer.setClearColor(0x03070d);
+    if (cameraState) this.cameraRig.restoreState(cameraState);
+    if (this.selectedStarSystem) {
+      this.universeMap.selectById(this.selectedStarSystem.id);
+      this.showStarSystemSelection(this.selectedStarSystem);
+    }
+    this.root.querySelectorAll('.mode-switch button').forEach(button => {
+      const active = button.dataset.action === 'universe-map';
+      button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active));
+    });
+    this.root.querySelector('.scene-heading .eyebrow').textContent = 'UNIVERSE X · PROCEDURAL MAP';
+    this.root.querySelector('.scene-location').innerHTML = `${this.selectedStarSystem?.name || 'Our local star field'}<span>SIMULATED SYSTEMS · NOT VERIFIED</span>`;
+    this.root.querySelector('#view-label').textContent = 'UNIVERSE MAP';
+    this.root.querySelector('#view-detail').textContent = this.selectedStarSystem?.isSimulated ? 'SIMULATED SYSTEM' : 'SOL SYSTEM';
+    this.renderObjectPanel('<span class="panel-eyebrow">UNIVERSE X STAR FIELD</span><h1 id="body-title">Explore nearby systems.</h1><p class="body-description">Procedurally generated map coordinates. Generated systems are simulated and are not verified astronomical observations.</p>');
+    this.updateLabels();
   }
 
   setGalaxyPerspective(perspective) {
@@ -481,6 +617,7 @@ export class App {
 
   enterFlight(autopilot) {
     if (this.mode === 'flight') { if (autopilot && this.selectedBody) this.flight.setDestination(this.selectedBody); return; }
+    if (this.view === 'generated-system') this.returnToUniverseMap();
     if (this.view === 'universe-map') this.showSolarSystem(true);
     else if (this.view === 'galaxy') this.showSolarSystem(false);
     this.touchUI?.resetGestures();
@@ -667,6 +804,7 @@ export class App {
     this.running = false; cancelAnimationFrame(this.frameId); this.bound.forEach(unbind => unbind());
     clearTimeout(this.cleanViewHintTimer); clearTimeout(this.toastTimer);
     document.body.classList.remove('clean-view');
+    this.disposeGeneratedSystem();
     this.solarData?.dispose(); this.observations?.dispose(); this.nasa?.dispose(); this.touchUI?.dispose(); this.cameraRig?.dispose(); this.flight?.dispose(); this.universe?.dispose(); this.galaxy?.dispose(); this.universeMap?.dispose(); this.renderer?.dispose();
     if (import.meta.env?.DEV && window.__COSMIC__?.app === this) delete window.__COSMIC__;
   }
