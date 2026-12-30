@@ -50,7 +50,7 @@ body[data-touch-layout] .touch-dock button[aria-expanded=true] { background: #dc
 body[data-touch-layout] .touch-dock span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body[data-touch-layout] .sidebar { display: none; }
 body[data-touch-layout] #object-panel { display: none; }
-body[data-touch-layout][data-touch-sheet] .touch-sheet-backdrop { display: block; position: fixed; inset: 0; width: 100%; height: 100%; z-index: 31; background: #0008; backdrop-filter: blur(3px); }
+body[data-touch-layout][data-touch-sheet] .touch-sheet-backdrop { display: block; position: fixed; inset: 0; width: 100%; height: 100%; z-index: 9; background: #0008; backdrop-filter: blur(3px); }
 body[data-touch-layout][data-touch-sheet=worlds] .sidebar,
 body[data-touch-layout][data-touch-sheet=details] #object-panel {
   display: block; position: fixed; z-index: 32; inset: auto 0 0; width: 100%; max-height: min(78dvh, 680px); height: auto; overflow-y: auto;
@@ -196,4 +196,4 @@ body[data-touch-layout] .journey-options .icon {
 body[data-touch-layout] .mode-switch button { gap: 3px; padding: 6px 4px; font-size: 10px; }
 body[data-touch-layout] .mode-switch .icon { width: 14px; height: 14px; }
 body[data-touch-layout] .mode-switch [data-action=universe-map] span { white-space: normal; line-height: 1.05; }
-body[data-touch-layout] .map-star-selection { top: 142px; left: var(--touch-gutter); max-width: calc(100% - 2 * var(--touch-gutter)); }
+body[data-touch-layout] .map-star-selection { top: 96px; left: var(--touch-gutter); right: max(72px, calc(env(safe-area-inset-right) + 60px)); width: auto; max-width: none; }

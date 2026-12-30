@@ -16,7 +16,7 @@ try {
     for (let i = 0; i < 80; i++) { if (server.exitCode !== null) throw Error(log); try { if ((await fetch(base)).ok) { reachable = true; break; } } catch {} await new Promise(resolve => setTimeout(resolve, 250)); }
     assert.ok(reachable);
   }
-  browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   for (const config of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'phone', width: 390, height: 844, touch: true }, { name: 'landscape', width: 844, height: 390, touch: true }, { name: 'folded', width: 344, height: 882, touch: true }, { name: 'tablet', width: 1024, height: 768, touch: true }]) {
     const context = await browser.newContext({ viewport: config, hasTouch: !!config.touch, isMobile: !!config.touch });
     await context.addInitScript(at => { Date.now = () => at; localStorage.setItem('cosmic-fusion-settings', JSON.stringify({ quality: 'balanced' })); }, observationTime);
@@ -33,7 +33,7 @@ try {
       await route.fulfill({ status: failImages && feed === 'images' ? 503 : 200, contentType: 'application/json', body: JSON.stringify(failImages && feed === 'images' ? { error: 'Unavailable' } : value) });
     });
     for (const host of ['images-assets.nasa.gov', 'epic.gsfc.nasa.gov']) await page.route(`https://${host}/**`, route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="250"><rect width="400" height="250" fill="#b38154"/></svg>' }));
-    await page.goto(base, { waitUntil: 'domcontentloaded' }); await page.waitForFunction(() => window.__COSMIC__?.app?.universe.ephemeris);
+    await page.goto(base, { waitUntil: 'domcontentloaded' }); await page.waitForFunction(() => window.__COSMIC__?.app?.universe.getBody('earth').ephemeris?.position);
     if (await page.locator('[data-touch-action="portrait"]').isVisible()) await page.locator('[data-touch-action="portrait"]').tap();
     const state = await page.evaluate(() => { const a = window.__COSMIC__.app; return { date: a.clock.date.getTime(), earth: a.universe.getBody('earth').ephemeris.position, asteroids: a.universe.catalogue.bodies.filter(b => b.mesh.visible).length, speed: a.clock.speed, selected: a.selectedId }; });
     assert.equal(state.date, observationTime); assert.equal(state.speed, .1); assert.equal(state.selected, null); assert.equal(state.asteroids, 5); assert.ok(state.earth[0] > .9 && state.earth[1] > .1);

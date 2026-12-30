@@ -18,7 +18,7 @@ catch {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
 }
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const failures = [];
 const results = [];
 const devices = [
@@ -65,6 +65,76 @@ try {
     assert.match(await page.locator('#body-title').textContent(), /Earth/);
     await page.locator('#object-panel [data-action=close-panel]').tap();
     assert.equal(await page.locator('#object-panel').isVisible(), false);
+    if (name === 'phone-landscape') {
+      const cdp = await page.context().newCDPSession(page);
+      await page.locator('.mode-switch [data-action=universe-map]').tap();
+      await page.waitForFunction(() => document.body.dataset.view === 'universe-map');
+      const canvas = await page.locator('#scene canvas').boundingBox();
+      const x = canvas.x + canvas.width * .48, y = canvas.y + canvas.height * .55;
+      const cameraBeforeOrbit = await page.evaluate(() => window.__COSMIC__.app.camera.position.toArray());
+      const touchPoint = (id, px, py) => ({ id, x: px, y: py, radiusX: 5, radiusY: 5, force: 1 });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, x, y)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touchPoint(1, x + 35, y + 16)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(250);
+      assert.notDeepEqual(await page.evaluate(() => window.__COSMIC__.app.camera.position.toArray()), cameraBeforeOrbit, 'Touch dragging rotates the Universe Map');
+      const targetBeforePan = await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.target.toArray());
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, x - 25, y), touchPoint(2, x + 25, y)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touchPoint(1, x - 5, y + 18), touchPoint(2, x + 45, y + 18)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(250);
+      assert.notDeepEqual(await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.target.toArray()), targetBeforePan, 'Two-finger touch movement pans the Universe Map');
+      const mapDistanceBeforePinch = await page.evaluate(() => window.__COSMIC__.app.camera.position.distanceTo(window.__COSMIC__.app.cameraRig.controls.target));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, x - 25, y), touchPoint(2, x + 25, y)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touchPoint(1, x - 45, y), touchPoint(2, x + 45, y)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(250);
+      assert.ok(await page.evaluate(() => window.__COSMIC__.app.camera.position.distanceTo(window.__COSMIC__.app.cameraRig.controls.target)) < mapDistanceBeforePinch * .95, 'Pinching zooms the Universe Map');
+
+      const target = await page.evaluate(() => {
+        const app = window.__COSMIC__.app;
+        const rect = app.renderer.domElement.getBoundingClientRect();
+        app.camera.updateMatrixWorld(true);
+        for (const system of app.universeMap.systems.slice(1)) {
+          const point = new app.camera.position.constructor(...system.coordinates).project(app.camera);
+          const px = rect.left + (point.x + 1) * .5 * rect.width;
+          const py = rect.top + (-point.y + 1) * .5 * rect.height;
+          if (point.z > -1 && point.z < 1 && px > rect.left + rect.width * .2 && px < rect.left + rect.width * .65 && py > rect.top + rect.height * .3 && py < rect.top + rect.height * .75) return { id: system.id, x: px, y: py };
+        }
+        return null;
+      });
+      assert.ok(target, 'A star should be visible in the touch-safe map area');
+      await page.touchscreen.tap(target.x, target.y);
+      await page.waitForFunction(id => window.__COSMIC__.app.selectedStarSystem?.id === id, target.id);
+      const panelBounds = await page.locator('#map-star-selection').boundingBox();
+      const toolsBounds = await page.locator('.touch-view-tools').boundingBox();
+      assert.ok(panelBounds.x + panelBounds.width < toolsBounds.x || panelBounds.y + panelBounds.height < toolsBounds.y, 'Star information should not cover touch zoom and recenter controls');
+      await page.locator('[data-action=explore-star-system]').tap();
+      await page.waitForFunction(() => document.body.dataset.view === 'generated-system' && window.__COSMIC__.app.generatedSystemPreview);
+      await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+      const planet = await page.evaluate(() => {
+        const app = window.__COSMIC__.app;
+        app.generatedSystemPreview.group.updateMatrixWorld(true);
+        const rect = app.renderer.domElement.getBoundingClientRect();
+        app.camera.updateMatrixWorld(true);
+        for (const data of app.generatedSystemPreview.data.planets) {
+          const mesh = app.generatedSystemPreview.planetMeshes.get(data.id);
+          const point = mesh.getWorldPosition(new app.camera.position.constructor()).project(app.camera);
+          const px = rect.left + (point.x + 1) * .5 * rect.width;
+          const py = rect.top + (-point.y + 1) * .5 * rect.height;
+          if (point.z > -1 && point.z < 1 && px > rect.left + rect.width * .2 && px < rect.left + rect.width * .7 && py > rect.top + rect.height * .3 && py < rect.top + rect.height * .72) return { id: data.id, x: px, y: py };
+        }
+        return null;
+      });
+      assert.ok(planet, 'A generated planet should be visible for touch selection');
+      await page.touchscreen.tap(planet.x, planet.y);
+      await page.waitForFunction(id => window.__COSMIC__.app.selectedPreviewPlanet?.id === id, planet.id);
+      await page.locator('[data-touch-action=details]').tap();
+      await page.locator('#object-panel [data-action=return-universe-map]').tap();
+      await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && window.__COSMIC__.app.universeMap.group.visible);
+      assert.equal(await page.evaluate(() => window.__COSMIC__.app.selectedStarSystem.id), target.id, 'Touch return should restore the selected star');
+      assert.equal(await page.locator('#object-panel').isVisible(), false, 'Returning from a system should close the touch details sheet');
+    }
     if (name === 'phone-portrait') {
       const cdp = await page.context().newCDPSession(page);
       const canvas = await page.locator('#scene canvas').boundingBox();

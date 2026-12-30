@@ -5,7 +5,7 @@ import { Universe } from '../simulation/Universe.js';
 import { FlightController } from '../flight/FlightController.js';
 import { Galaxy } from '../simulation/Galaxy.js';
 import { UniverseMap } from '../simulation/UniverseMap.js';
-import { StarSystemPreview } from '../simulation/StarSystemPreview.js';
+import { pointPickThresholdWorld } from '../simulation/universeMap/picking.js';
 import { BODY_DATA } from '../data/bodies.js';
 import { SimulationClock } from '../core/SimulationClock.js';
 import { mountShell, modalContent } from '../ui/Shell.js';
@@ -204,7 +204,10 @@ export class App {
     else if (action === 'galaxy') this.showGalaxy();
     else if (action === 'universe-map') this.showUniverseMap();
     else if (action === 'map-return-camera') this.returnToMapCamera();
-    else if (action === 'explore-star-system') this.openSelectedStarSystem();
+    else if (action === 'explore-star-system') this.openSelectedStarSystem().catch(error => {
+      console.error('Could not open the illustrative star-system preview.', error);
+      this.showToast('Planetary system preview could not be loaded');
+    });
     else if (action === 'return-universe-map') this.returnToUniverseMap();
     else if (action === 'focus-system-star') this.cameraRig.focusPreviewPoint([0, 0, 0], { distance: 18 });
     else if (action === 'overview') this.overview();
@@ -318,8 +321,7 @@ export class App {
     // in CSS pixels. Convert an 8 CSS-pixel target at the current map focus
     // distance so zoom and devicePixelRatio do not change click difficulty.
     const distance = this.camera.position.distanceTo(this.cameraRig.controls.target);
-    const worldUnitsPerPixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / canvasHeight;
-    this.raycaster.params.Points.threshold = Math.max(0.05, worldUnitsPerPixel * 8);
+    this.raycaster.params.Points.threshold = pointPickThresholdWorld(distance, this.camera.fov, canvasHeight, 8);
   }
 
   handleKeyDown = (event) => {
@@ -502,7 +504,7 @@ export class App {
     if (this.selectedStarSystem) this.showStarSystemSelection(this.selectedStarSystem);
   }
 
-  openSelectedStarSystem() {
+  async openSelectedStarSystem() {
     const star = this.selectedStarSystem;
     if (!star || this.view !== 'universe-map') return;
     if (star.isSol) {
@@ -511,6 +513,9 @@ export class App {
       return;
     }
     if (!star.isSimulated || star.provenance !== 'procedural-illustration') return;
+    const starId = star.id;
+    const { StarSystemPreview } = await import('../simulation/StarSystemPreview.js');
+    if (!this.running || this.mode !== 'explore' || this.view !== 'universe-map' || this.selectedStarSystem?.id !== starId) return;
     this.touchUI?.closeSheet();
     this.touchUI?.resetGestures();
     this.generatedSystemReturnState = this.cameraRig.captureState();
@@ -562,6 +567,8 @@ export class App {
 
   returnToUniverseMap() {
     if (this.view !== 'generated-system') return;
+    this.touchUI?.resetGestures();
+    this.touchUI?.closeSheet();
     const cameraState = this.generatedSystemReturnState;
     this.disposeGeneratedSystem();
     this.universe.group.visible = false;

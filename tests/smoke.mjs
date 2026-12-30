@@ -286,6 +286,8 @@ try {
   assert.ok(restoredDistance < 0.1, `Returning must restore the selected-star camera position (delta ${restoredDistance})`);
   assert.ok(Math.hypot(...generatedEntry.camera.target.map((value, index) => value - mapAfterGeneratedReturn.camera.target[index])) < 0.1, 'Returning must restore the selected-star camera target');
 
+  await page.waitForTimeout(100);
+  const mapGeometryBaseline = await page.evaluate(() => window.__COSMIC__.app.renderer.info.memory.geometries);
   for (let cycle = 0; cycle < 2; cycle++) {
     await page.locator('[data-action="explore-star-system"]:visible').click();
     await page.waitForFunction(() => document.body.dataset.view === 'generated-system' && window.__COSMIC__.app.generatedSystemPreview);
@@ -297,8 +299,10 @@ try {
     assert.deepEqual(repeat, await page.evaluate(() => window.__COSMIC__.app.generatedSystemPreview.data.planets), 'Repeated entry for one star must recreate the same planets');
     await page.locator('[data-action="return-universe-map"]:visible').click();
     await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && !window.__COSMIC__.app.generatedSystemPreview);
+    await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => window.__previousPreview.disposed), true, 'Leaving a generated system must dispose its previous preview');
     assert.equal(await page.evaluate(() => window.__COSMIC__.app.scene.children.filter(child => child.name.startsWith('Illustrative planetary system ')).length), 0, 'Repeated view changes must not leave preview groups attached');
+    assert.equal(await page.evaluate(() => window.__COSMIC__.app.renderer.info.memory.geometries), mapGeometryBaseline, 'Repeated system transitions must return GPU geometry usage to the map baseline');
   }
 
   await page.evaluate(() => {
@@ -329,6 +333,27 @@ try {
   });
   assert.ok(Math.hypot(...mapStateBeforeGalaxy.position.map((value, index) => value - mapStateRestored.position[index])) < 0.1, 'Re-entering Universe Map must restore its previous camera position');
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.universeMap.group.visible), true);
+  const galaxyJourneyStar = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    const rect = app.renderer.domElement.getBoundingClientRect();
+    app.camera.updateMatrixWorld(true);
+    for (const system of app.universeMap.systems.slice(1)) {
+      const point = new app.camera.position.constructor(...system.coordinates).project(app.camera);
+      const x = rect.left + (point.x + 1) * .5 * rect.width;
+      const y = rect.top + (-point.y + 1) * .5 * rect.height;
+      if (point.z > -1 && point.z < 1 && x > rect.left + rect.width * .46 && x < rect.left + rect.width * .66 && y > rect.top + rect.height * .43 && y < rect.top + rect.height * .68) return { id: system.id, x, y };
+    }
+    return null;
+  });
+  assert.ok(galaxyJourneyStar, 'The Galaxy return path should expose a clickable simulated star');
+  await page.mouse.click(galaxyJourneyStar.x, galaxyJourneyStar.y);
+  await page.waitForFunction(id => window.__COSMIC__.app.selectedStarSystem?.id === id && !window.__COSMIC__.app.cameraRig.transition, galaxyJourneyStar.id);
+  await page.locator('[data-action="explore-star-system"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'generated-system' && window.__COSMIC__.app.generatedSystemPreview);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.generatedSystemPreview.data.id), galaxyJourneyStar.id, 'Galaxy-to-system navigation must retain the clicked star');
+  await page.locator('[data-action="return-universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && !window.__COSMIC__.app.generatedSystemPreview && !window.__COSMIC__.app.cameraRig.transition);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.selectedStarSystem.id), galaxyJourneyStar.id, 'Returning from the planetary system must restore the map selection');
   await page.locator('.mode-switch [data-action="galaxy"]:visible').click();
   await page.waitForFunction(() => document.body.dataset.view === 'galaxy');
   await page.waitForFunction(() => window.__COSMIC__.app.cameraRig.skyMode === true);

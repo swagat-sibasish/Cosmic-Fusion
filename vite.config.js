@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
           main: resolve(__dirname, 'index.html'),
           infographic: resolve(__dirname, 'infographic.html'),
         },
+        output: { manualChunks: { 'three-vendor': ['three'] } },
       },
     },
   };
