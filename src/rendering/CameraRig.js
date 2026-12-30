@@ -67,6 +67,76 @@ export class CameraRig {
     const offset = perspective === 'edge' ? new THREE.Vector3(40, 34, 700) : new THREE.Vector3(35, 510, 530);
     this.moveTo(new THREE.Vector3(), offset, immediate);
   }
+  universeMap(immediate = false) {
+    this.orbitalMode();
+    this.clearControlMotion();
+    this.body = null;
+    this.controls.minDistance = 8;
+    this.controls.maxDistance = 2200;
+    this.moveTo(new THREE.Vector3(), new THREE.Vector3(0, 490, 700), immediate);
+  }
+  focusPoint(point, { distance = 90, immediate = false } = {}) {
+    const target = point?.isVector3 ? point.clone() : new THREE.Vector3(...point);
+    this.skyMode = false;
+    this.skyTouches.clear();
+    this.body = null;
+    this.camera.fov = 42;
+    this.camera.updateProjectionMatrix();
+    this.controls.minDistance = 5;
+    this.controls.maxDistance = 2200;
+    Object.assign(this.controls, { enablePan: true, enableZoom: true, rotateSpeed: .6, zoomSpeed: .8 });
+    this.clearControlMotion();
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    if (offset.lengthSq() < 1e-8) offset.set(0, 0.55, 1);
+    offset.normalize().multiplyScalar(THREE.MathUtils.clamp(distance, this.controls.minDistance, this.controls.maxDistance));
+    this.moveTo(target, offset, immediate);
+  }
+  captureState() {
+    return {
+      position: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      up: this.camera.up.clone(),
+      fov: this.camera.fov,
+      minDistance: this.controls.minDistance,
+      maxDistance: this.controls.maxDistance,
+      enablePan: this.controls.enablePan,
+      enableZoom: this.controls.enableZoom,
+      rotateSpeed: this.controls.rotateSpeed,
+      zoomSpeed: this.controls.zoomSpeed,
+      zoomToCursor: this.controls.zoomToCursor,
+      enabled: this.controls.enabled,
+      skyMode: this.skyMode === true,
+    };
+  }
+  restoreState(state, immediate = false) {
+    if (!state?.position?.isVector3 || !state?.target?.isVector3 || !state?.up?.isVector3) return false;
+    this.body = null;
+    this.transition = null;
+    this.skyTouches.clear();
+    this.skyMode = state.skyMode;
+    this.camera.up.copy(state.up);
+    this.camera.fov = state.fov;
+    this.camera.updateProjectionMatrix();
+    Object.assign(this.controls, {
+      minDistance: state.minDistance,
+      maxDistance: state.maxDistance,
+      enablePan: state.enablePan,
+      enableZoom: state.enableZoom,
+      rotateSpeed: state.rotateSpeed,
+      zoomSpeed: state.zoomSpeed,
+      zoomToCursor: state.zoomToCursor,
+    });
+    this.clearControlMotion();
+    this.moveTo(state.target, state.position.clone().sub(state.target), immediate);
+    this.controls.enabled = state.enabled;
+    return true;
+  }
+  clearControlMotion() {
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
+  }
   galaxySky() {
     this.body = null; this.transition = null; this.skyMode = true;
     this.camera.position.fromArray(SOLAR_POSITION);

@@ -116,6 +116,94 @@ try {
   assert.match(await page.locator('#body-title').textContent(), /Milky\s*Way/);
   await page.locator('[data-action="explore"]:visible').first().click();
   await page.waitForFunction(() => document.body.dataset.view === 'solar' && window.__COSMIC__.app.universe.group.visible);
+
+  await page.locator('[data-action="universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && window.__COSMIC__.app.universeMap.group.visible);
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+  assert.deepEqual(await page.evaluate(() => ({ min: window.__COSMIC__.app.cameraRig.controls.minDistance, max: window.__COSMIC__.app.cameraRig.controls.maxDistance })), { min: 8, max: 2200 }, 'Universe Map must use its own zoom limits');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universe.group.visible), false, 'Universe Map must hide the Solar System group');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.galaxy.group.visible), false, 'Universe Map must hide the Milky Way group');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.scene.children.filter(group => group.name === 'UNIVERSE X Universe Map').length), 1, 'Repeated view changes must keep one map group');
+  const canvasBounds = await page.locator('canvas').boundingBox();
+  const mapInputBefore = await page.evaluate(() => {
+    const rig = window.__COSMIC__.app.cameraRig;
+    return { position: rig.camera.position.toArray(), target: rig.controls.target.toArray(), distance: rig.camera.position.distanceTo(rig.controls.target) };
+  });
+  await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.48, canvasBounds.y + canvasBounds.height * 0.48);
+  await page.mouse.down();
+  await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.54, canvasBounds.y + canvasBounds.height * 0.43, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  const mapAfterOrbit = await page.evaluate(() => window.__COSMIC__.app.camera.position.toArray());
+  assert.ok(Math.hypot(...mapInputBefore.position.map((value, index) => value - mapAfterOrbit[index])) > 1, 'Dragging in Universe Map must orbit the camera');
+  const mapTargetBeforePan = await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.target.toArray());
+  await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.48, canvasBounds.y + canvasBounds.height * 0.48);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.51, canvasBounds.y + canvasBounds.height * 0.51, { steps: 4 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(120);
+  const mapAfterPan = await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.target.toArray());
+  assert.ok(Math.hypot(...mapTargetBeforePan.map((value, index) => value - mapAfterPan[index])) > 0.1, 'Right-dragging in Universe Map must pan the camera target');
+  await page.mouse.wheel(0, -180);
+  await page.waitForTimeout(120);
+  const mapAfterZoom = await page.evaluate(() => window.__COSMIC__.app.camera.position.distanceTo(window.__COSMIC__.app.cameraRig.controls.target));
+  assert.notEqual(mapAfterZoom, mapInputBefore.distance, 'Scrolling in Universe Map must zoom the camera');
+  const mapCameraBeforeFocus = await page.evaluate(() => {
+    const camera = window.__COSMIC__.app.cameraRig;
+    return { position: camera.camera.position.toArray(), target: camera.controls.target.toArray() };
+  });
+  await page.evaluate(() => window.__COSMIC__.app.selectStarSystem(window.__COSMIC__.app.universeMap.systems[1]));
+  await page.waitForFunction(() => window.__COSMIC__.app.selectedStarSystem?.isSimulated && !window.__COSMIC__.app.cameraRig.transition);
+  assert.deepEqual(await page.evaluate(() => ({ min: window.__COSMIC__.app.cameraRig.controls.minDistance, max: window.__COSMIC__.app.cameraRig.controls.maxDistance })), { min: 5, max: 2200 }, 'Focusing a map star must retain map-specific zoom limits');
+  assert.match(await page.locator('#map-star-provenance').textContent(), /SIMULATED.*NOT A VERIFIED/);
+  const focusedTarget = await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.target.toArray());
+  const selectedCoordinates = await page.evaluate(() => window.__COSMIC__.app.selectedStarSystem.coordinates);
+  assert.ok(Math.hypot(...focusedTarget.map((value, index) => value - selectedCoordinates[index])) < 0.01, 'Focusing a selected star must move the camera target to its coordinates');
+  await page.locator('[data-action="map-return-camera"]:visible').click();
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+  const mapCameraRestored = await page.evaluate(() => {
+    const camera = window.__COSMIC__.app.cameraRig;
+    return { position: camera.camera.position.toArray(), target: camera.controls.target.toArray() };
+  });
+  assert.ok(Math.hypot(...mapCameraBeforeFocus.position.map((value, index) => value - mapCameraRestored.position[index])) < 0.1, 'Return to previous map view must restore the camera position');
+  assert.ok(Math.hypot(...mapCameraBeforeFocus.target.map((value, index) => value - mapCameraRestored.target[index])) < 0.1, 'Return to previous map view must restore the camera target');
+
+  const mapStateBeforeGalaxy = await page.evaluate(() => {
+    const camera = window.__COSMIC__.app.cameraRig;
+    return { position: camera.camera.position.toArray(), target: camera.controls.target.toArray() };
+  });
+  await page.locator('.mode-switch [data-action="galaxy"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'galaxy' && window.__COSMIC__.app.galaxy.group.visible && !window.__COSMIC__.app.universeMap.group.visible);
+  await page.locator('[data-galaxy-view="sky"]:visible').click();
+  await page.waitForFunction(() => window.__COSMIC__.app.cameraRig.skyMode === true);
+  await page.locator('[data-action="universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map' && window.__COSMIC__.app.universeMap.group.visible);
+  await page.waitForFunction(() => !window.__COSMIC__.app.cameraRig.transition);
+  const mapStateRestored = await page.evaluate(() => {
+    const camera = window.__COSMIC__.app.cameraRig;
+    return { position: camera.camera.position.toArray(), target: camera.controls.target.toArray() };
+  });
+  assert.ok(Math.hypot(...mapStateBeforeGalaxy.position.map((value, index) => value - mapStateRestored.position[index])) < 0.1, 'Re-entering Universe Map must restore its previous camera position');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universeMap.group.visible), true);
+  await page.locator('.mode-switch [data-action="galaxy"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'galaxy');
+  await page.waitForFunction(() => window.__COSMIC__.app.cameraRig.skyMode === true);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.galaxy.group.visible), true, 'The Galaxy sky panorama must remain available after map navigation');
+  await page.locator('[data-action="explore"]:visible').first().click();
+  await page.waitForFunction(() => document.body.dataset.view === 'solar' && window.__COSMIC__.app.universe.group.visible);
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universeMap.group.visible), false, 'Returning to Explore must hide the map group');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.maxDistance), 1000, 'Returning to Solar System must restore its existing maximum camera distance');
+
+  const initialListenerCount = await page.evaluate(() => window.__COSMIC__.app.bound.length);
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await page.locator('[data-action="universe-map"]:visible').click();
+    await page.waitForFunction(() => document.body.dataset.view === 'universe-map');
+    await page.locator('[data-action="explore"]:visible').first().click();
+    await page.waitForFunction(() => document.body.dataset.view === 'solar');
+  }
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.scene.children.filter(group => group.name === 'UNIVERSE X Universe Map').length), 1, 'Repeated entry and exit must not duplicate map groups');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.bound.length), initialListenerCount, 'View changes must not register additional application listeners');
+
   await page.locator('[data-action="lock-orbit"]:visible').click();
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.cameraRig.controls.enabled), false, 'Lock orbit must disable orbital camera input');
   await page.locator('[data-action="lock-orbit"]:visible').click();
@@ -182,8 +270,12 @@ try {
   await page.locator('#modal').waitFor({ state: 'hidden' });
   await page.locator('[data-action="overview"]:visible').click();
   await page.waitForFunction(() => window.__COSMIC__.app.selectedBody === null);
+  await page.locator('[data-action="universe-map"]:visible').click();
+  await page.waitForFunction(() => document.body.dataset.view === 'universe-map');
   await page.locator('[data-action="flight"]:visible').click();
-  await page.waitForFunction(() => document.body.dataset.mode === 'flight');
+  await page.waitForFunction(() => document.body.dataset.mode === 'flight' && document.body.dataset.view === 'solar');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universeMap.group.visible), false, 'Entering flight from Universe Map must exit to the existing Solar System view first');
+  assert.equal(await page.evaluate(() => window.__COSMIC__.app.universe.group.visible), true);
   assert.equal(await page.evaluate(() => window.__COSMIC__.app.selectedBody), null, 'Free flight should not silently target Earth');
   assert.match(await page.locator('#body-title').textContent(), /Free flight/i);
   assert.match(await page.locator('.scene-location').textContent(), /Free flight/i);
@@ -191,6 +283,13 @@ try {
   await page.waitForFunction(() => document.body.dataset.mode === 'explore');
 
   await page.screenshot({ path: path.join(outputDirectory, 'desktop.png') });
+  const cleanup = await page.evaluate(() => {
+    const app = window.__COSMIC__.app;
+    const map = app.universeMap;
+    app.dispose();
+    return { running: app.running, mapDisposed: map.disposed, mapAttached: app.scene.children.includes(map.group), appExposed: Boolean(window.__COSMIC__?.app) };
+  });
+  assert.deepEqual(cleanup, { running: false, mapDisposed: true, mapAttached: false, appExposed: false }, 'App disposal must stop the loop and remove the map group');
   // Release the first WebGL context before exercising the mobile viewport.
   // SwiftShader-backed Chrome can otherwise evict the second context on
   // machines with a low active-context budget.

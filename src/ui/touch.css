@@ -193,3 +193,7 @@ body[data-touch-layout] .journey-options small {
 body[data-touch-layout] .journey-options .icon {
   width: 14px;
 }
+body[data-touch-layout] .mode-switch button { gap: 3px; padding: 6px 4px; font-size: 10px; }
+body[data-touch-layout] .mode-switch .icon { width: 14px; height: 14px; }
+body[data-touch-layout] .mode-switch [data-action=universe-map] span { white-space: normal; line-height: 1.05; }
+body[data-touch-layout] .map-star-selection { top: 142px; left: var(--touch-gutter); max-width: calc(100% - 2 * var(--touch-gutter)); }

@@ -144,3 +144,31 @@ body.clean-view .galaxy-perspectives, body.clean-view .sky-credit { display: non
   #scene canvas { cursor: grab; touch-action: none; }
   #scene canvas:active { cursor: grabbing; }
 }
+
+.map-star-selection {
+  position: absolute;
+  z-index: 6;
+  top: 164px;
+  left: 35px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: min(360px, calc(100% - 70px));
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #0c1420df;
+  backdrop-filter: blur(12px);
+}
+.map-star-selection[hidden] { display: none; }
+.map-star-selection strong { font: 500 15px Manrope, sans-serif; color: #e5e8ec; }
+.map-star-selection .eyebrow { font-size: 7px; line-height: 1.5; color: #d5b77e; }
+.map-star-selection button { padding: 8px 10px; border: 1px solid #dcb87845; border-radius: 4px; color: #e0c48e; font-size: 10px; }
+.map-star-selection button[hidden] { display: none; }
+body[data-view=universe-map] .view-indicator { top: auto; bottom: 111px; }
+@media(max-width:760px) {
+  .map-star-selection { top: 142px; left: 16px; max-width: calc(100% - 32px); padding: 11px 13px; }
+  .map-star-selection strong { font-size: 13px; }
+  .map-star-selection button { min-height: 40px; }
+}
